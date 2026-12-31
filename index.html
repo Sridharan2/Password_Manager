@@ -36,6 +36,7 @@ main:has(#vault:not([hidden])){max-width:68rem;display:grid;grid-template-column
 #list li{display:grid;grid-template-columns:1fr 1.3fr 1fr auto;gap:.75rem;align-items:center}
 #list li .row{margin:0}
 @media(max-width:52rem){main:has(#vault:not([hidden])){grid-template-columns:minmax(0,1fr)}#side{order:0}#list li{grid-template-columns:1fr}}
+main:has(#vault[hidden]) #bk{display:none}
 </style></head><body><main>
 <section id="vault" hidden>
 <input id="find" type="search" placeholder="Search saved logins" aria-label="Search saved logins">
@@ -43,15 +44,16 @@ main:has(#vault:not([hidden])){max-width:68rem;display:grid;grid-template-column
 </section>
 <div id="side">
 <h1>Credential vault</h1>
-<div id="msg" role="status">Loading…</div>
+<div id="msg" role="status"></div>
 <form id="login" hidden>
 <p id="hint"></p>
 <input id="pw" type="password" placeholder="Master password" aria-label="Master password" required>
-<input id="pw2" type="password" placeholder="Repeat master password" aria-label="Repeat master password">
 <button id="go">Log in</button>
+<p>First time only: repeat the password and create the vault.</p>
+<input id="pw2" type="password" placeholder="Repeat master password" aria-label="Repeat master password">
+<button type="button" class="q" id="new">Create vault</button>
 </form>
-<div class="row"><button type="button" class="q" id="exp">Download backup</button>
-<label>Restore backup <input type="file" id="imp" accept=".json"></label></div>
+<div class="row" id="bk"><button type="button" class="q" id="exp">Download backup</button></div>
 
 <form id="add">
 <input id="site" placeholder="Website or app" aria-label="Website or app" required autocomplete="off">
@@ -61,22 +63,33 @@ main:has(#vault:not([hidden])){max-width:68rem;display:grid;grid-template-column
 </form>
 </div>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
+// Fill in these three values
+const SUPABASE_URL='PASTE_PROJECT_URL';
+const SUPABASE_KEY='PASTE_PUBLISHABLE_OR_ANON_KEY';
+const EMAIL='PASTE_YOUR_EMAIL';
+const db=SUPABASE_URL.startsWith('https://')?supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:false}}):null;
+async function authPass(p){const m=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']);
+const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode('auth:'+EMAIL),iterations:600000,hash:'SHA-256'},m,256);
+return btoa(String.fromCharCode(...new Uint8Array(bits)))}
+const ref={get:async()=>{const{data,error}=await db.from('vaults').select('salt,iv,data').maybeSingle();if(error)throw error;return{exists:!!data,data:()=>data}},
+set:async d=>{const{error}=await db.from('vaults').upsert(d);if(error)throw error}};
 const $=i=>document.getElementById(i),enc=new TextEncoder();
-let ref,key,salt,items=[],stored,idle,busy=false;
+let key,salt,items=[],stored,idle,busy=false;
 const say=t=>$('msg').textContent=t||'';
 const b64=a=>{let s='';new Uint8Array(a).forEach(c=>s+=String.fromCharCode(c));return btoa(s)};
 const un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function derive(p){const m=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveKey']);
 return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
 const open=async d=>JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(d.iv)},key,un(d.data))));
-async function read(){const s=await ref.get();if(s.metadata&&s.metadata.fromCache)throw Error('offline');return s.exists?s.data():null}
+async function read(){const s=await ref.get();return s.exists?s.data():null}
 async function write(list){const iv=crypto.getRandomValues(new Uint8Array(12));
 const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(list)));
 await ref.set({salt:b64(salt),iv:b64(iv),data:b64(data)})}
 async function change(fn){if(busy)return false;busy=true;say('Saving…');
 try{const d=await read();const list=fn(d?await open(d):[]);await write(list);items=list;say();draw();return true}
-catch(e){say('Not saved. Your browser may be blocking storage.');return false}finally{busy=false}}
+catch(e){say('Not saved. Check your connection, then try again.');return false}finally{busy=false}}
 function button(t,f){const b=document.createElement('button');b.type='button';b.className='q';b.textContent=t;b.onclick=()=>f(b);return b}
 function draw(){const q=$('find').value.toLowerCase();$('list').textContent='';
 const shown=items.filter(x=>(x.site+' '+x.user).toLowerCase().includes(q));
@@ -87,34 +100,32 @@ r.append(button('Show',b=>{const on=b.textContent==='Show';p.textContent=on?x.pa
 button('Copy password',b=>navigator.clipboard.writeText(x.pass).then(()=>b.textContent='Copied',()=>say('Copy was blocked. Use Show instead.'))),
 button('Delete',b=>{if(!armed){armed=true;b.textContent='Confirm delete';return}change(l=>l.filter(y=>y.id!==x.id))}));
 li.append(h,u,p,r);$('list').append(li)})}
-function lock(){key=null;items=[];$('list').textContent='';$('add').reset();$('find').value='';$('vault').hidden=true;start()}
+function lock(){key=null;items=[];db.auth.signOut({scope:'local'});$('list').textContent='';$('add').reset();$('find').value='';$('login').reset();$('vault').hidden=true;$('login').hidden=false;say()}
 function touch(){clearTimeout(idle);if(key)idle=setTimeout(lock,300000)}
 ['click','keydown','input'].forEach(e=>addEventListener(e,touch));
-async function start(){$('login').reset();$('login').hidden=true;say('Loading…');
-try{stored=await read()}catch(e){return say('Could not load your vault. Reload the page to try again.')}
-salt=stored?un(stored.salt):crypto.getRandomValues(new Uint8Array(16));
-$('pw2').hidden=!!stored;$('pw2').required=!stored;$('go').textContent=stored?'Log in':'Create vault';
-$('hint').textContent=stored?'Enter your master password.':'Choose a master password of at least 12 characters. It cannot be recovered if you forget it.';
-$('login').hidden=false;say()}
-$('login').onsubmit=async e=>{e.preventDefault();const p=$('pw').value;
-if(!stored&&(p.length<12||p!==$('pw2').value))return say(p.length<12?'Use at least 12 characters.':'The two passwords do not match.');
-$('go').disabled=true;say('Checking…');
-try{key=await derive(p);if(stored)items=await open(stored);else{if(await read())throw Error('exists');await write([]);items=[]}
+async function enter(create){const p=$('pw').value;
+if(!db)return say('Add your Supabase details in index.html first.');
+if(p.length<12)return say('Use at least 12 characters.');
+if(create&&p!==$('pw2').value)return say('The two passwords do not match.');
+$('go').disabled=$('new').disabled=true;say('Checking…');
+try{const cred={email:EMAIL,password:await authPass(p)};
+let r=create?await db.auth.signUp(cred):await db.auth.signInWithPassword(cred);
+if(create&&r.error)r=await db.auth.signInWithPassword(cred);
+if(r.error)throw r.error;
+if(!r.data.session)throw Error('Turn off "Confirm email" in Supabase, then delete the user and try again.');
+const row=await read();const old=JSON.parse(localStorage.getItem('credential-vault')||'null');
+const src=row||old;salt=src?un(src.salt):crypto.getRandomValues(new Uint8Array(16));
+key=await derive(p);items=src?await open(src):[];
+if(!row){await write(items)}
 $('login').reset();$('login').hidden=true;$('vault').hidden=false;say();draw();touch()}
-catch(x){key=null;say(stored?'Wrong password. Try again.':'Could not create the vault. Reload and try again.')}
-$('go').disabled=false};
+catch(e){key=null;say('Could not open the vault: '+(e.message||'wrong password'))}
+$('go').disabled=$('new').disabled=false}
+$('login').onsubmit=e=>{e.preventDefault();enter(false)};
+$('new').onclick=()=>enter(true);
 $('add').onsubmit=async e=>{e.preventDefault();const item={id:crypto.randomUUID(),site:$('site').value,user:$('user').value,pass:$('pass').value};
 if(await change(l=>[item,...l]))$('add').reset()};
 $('lock').onclick=lock;$('find').oninput=draw;
-const KEY='credential-vault';
-ref={get:async()=>{const v=localStorage.getItem(KEY);return{exists:!!v,data:()=>JSON.parse(v)}},
-set:async d=>localStorage.setItem(KEY,JSON.stringify(d))};
-$('exp').onclick=()=>{const v=localStorage.getItem(KEY);if(!v)return say('Nothing to back up yet.');
-const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([v],{type:'application/json'}));
-a.download='vault-backup.json';a.click();URL.revokeObjectURL(a.href)};
-$('imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;
-try{const d=JSON.parse(await f.text());if(![d.salt,d.iv,d.data].every(x=>typeof x==='string'))throw 0;
-if(localStorage.getItem(KEY)&&!confirm('Replace the vault in this browser with the backup?'))return;
-await ref.set(d);lock()}catch(x){say('That backup could not be restored.')}finally{e.target.value=''}};
-start();
+$('exp').onclick=async()=>{try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(await read())],{type:'application/json'}));
+a.download='vault-backup.json';a.click();URL.revokeObjectURL(a.href)}catch(e){say('Backup failed. Try again.')}};
+$('login').hidden=false;say();
 </script></body></html>
