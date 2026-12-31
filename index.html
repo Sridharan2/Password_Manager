@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Credential vault</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e9ecf5;--card:#fff;--ink:#1b2140;--mute:#5d6485;--line:#cfd4e6;--accent:#31408f;--on:#fff;--bad:#a12b3c}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#10142a;--card:#1a2040;--ink:#eceefa;--mute:#a4abcd;--line:#333b66;--accent:#a9b6ff;--on:#141936;--bad:#ff9dab}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif}
+main{max-width:36rem;margin:2.5rem auto;padding:2rem 1.5rem;background:var(--card);border-top:6px solid var(--accent);border-radius:4px 4px 18px 18px}
+h1{font:600 2.1rem/1.2 Fraunces,Georgia,serif;margin:0 0 .75rem}
+p{color:var(--mute)}
+input,button{font:inherit;padding:.7rem .9rem;border-radius:8px;border:1px solid var(--line)}
+input{width:100%;background:transparent;color:var(--ink);margin-bottom:.7rem}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600;cursor:pointer}
+button.q{background:transparent;color:var(--accent);border-color:var(--line);padding:.35rem .8rem}
+button:disabled{opacity:.5}
+ul{list-style:none;padding:0;color:var(--mute)}
+li{color:var(--ink);border-bottom:1px solid var(--line);padding:1rem 0;overflow-wrap:anywhere}
+li strong{font:600 1.15rem Fraunces,Georgia,serif}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-top:.5rem}
+#find{margin-top:2rem;border-radius:99px;border:2px solid var(--accent);padding-inline:1.3rem}
+label{font-size:.85rem;color:var(--mute)}
+#msg{color:var(--bad);min-height:1.5em}
+[hidden]{display:none}
+@media(max-width:38rem){main{margin:0;min-height:100vh;border-radius:0}}
+
+main:has(#vault:not([hidden])){max-width:68rem;display:grid;grid-template-columns:minmax(0,1fr) 20rem;gap:2rem;align-items:start}
+#side{order:2}
+#add{margin-top:1rem}
+#find{margin-top:0}
+#list li{display:grid;grid-template-columns:1fr 1.3fr 1fr auto;gap:.75rem;align-items:center}
+#list li .row{margin:0}
+@media(max-width:52rem){main:has(#vault:not([hidden])){grid-template-columns:minmax(0,1fr)}#side{order:0}#list li{grid-template-columns:1fr}}
+</style></head><body><main>
+<section id="vault" hidden>
+<input id="find" type="search" placeholder="Search saved logins" aria-label="Search saved logins">
+<ul id="list"></ul>
+</section>
+<div id="side">
+<h1>Credential vault</h1>
+<div id="msg" role="status"></div>
+<form id="login">
+<input id="name" type="email" name="username" placeholder="Username (your email)" aria-label="Username" autocomplete="username" required>
+<input id="pw" type="password" name="password" placeholder="Password (12+ characters)" aria-label="Password" autocomplete="current-password" required>
+<button id="go">Log in</button>
+</form>
+<form id="add" hidden>
+<input id="site" placeholder="Website or app" aria-label="Website or app" required autocomplete="off">
+<input id="user" placeholder="Username or email" aria-label="Username or email" autocomplete="off">
+<input id="pass" type="password" placeholder="Password" aria-label="Password" required autocomplete="new-password">
+<div class="row"><button>Save</button><button type="button" class="q" id="lock">Log out</button><button type="button" class="q" id="exp">Download backup</button></div>
+</form>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const SUPABASE_URL='https://pvbvqsudsgderrzimoan.supabase.co';
+const SUPABASE_KEY='sb_publishable_kymiBz25m6MqDBixocMrRg_SZkju-q4';
+
+const $=i=>document.getElementById(i),enc=new TextEncoder();
+let db,key,salt,row,items=[],idle,busy=false;
+const say=t=>$('msg').textContent=t||'';
+const b64=a=>{let s='';new Uint8Array(a).forEach(c=>s+=String.fromCharCode(c));return btoa(s)};
+const un=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function derive(p){const m=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveKey']);
+return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+const decrypt=async d=>JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(d.iv)},key,un(d.data))));
+async function read(){const{data,error}=await db.from('vaults').select('salt,iv,data').maybeSingle();if(error)throw error;return data}
+async function write(list){const iv=crypto.getRandomValues(new Uint8Array(12));
+const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(list)));
+const{error}=await db.from('vaults').upsert({salt:b64(salt),iv:b64(iv),data:b64(data)});if(error)throw error}
+function screen(open){$('login').hidden=open;$('add').hidden=$('vault').hidden=!open}
+function lock(){key=null;items=[];clearTimeout(idle);db.auth.signOut({scope:'local'});$('list').textContent='';$('add').reset();$('login').reset();$('find').value='';screen(false);say()}
+function touch(){clearTimeout(idle);if(key)idle=setTimeout(lock,300000)}
+async function authPass(email,p){const m=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveBits']);
+return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode('auth:'+email),iterations:600000,hash:'SHA-256'},m,256))}
+$('login').onsubmit=async e=>{e.preventDefault();const email=$('name').value.trim().toLowerCase(),p=$('pw').value;
+if(p.length<12)return say('Use at least 12 characters.');
+$('go').disabled=true;say('Checking…');
+try{const cred={email,password:await authPass(email,p)};
+let r=await db.auth.signInWithPassword(cred);
+if(r.error&&r.error.message==='Invalid login credentials'&&confirm('No match found. Create a new account for '+email+'? A forgotten password cannot be recovered.')){
+r=await db.auth.signUp(cred);
+if(r.error&&/registered|not allowed/i.test(r.error.message))throw Error('Wrong username or password.')}
+if(r.error)throw r.error;
+if(!r.data.session)throw Error('Turn off "Confirm email" in Supabase, delete this user, then try again.');
+row=await read();const src=row||JSON.parse(localStorage.getItem('credential-vault')||'null');
+salt=src?un(src.salt):crypto.getRandomValues(new Uint8Array(16));
+key=await derive(p);items=src?await decrypt(src):[];
+if(!row)await write(items);
+if(window.PasswordCredential)navigator.credentials.store(new PasswordCredential({id:email,password:p})).catch(()=>{});
+$('login').reset();screen(true);say();draw();touch()}
+catch(x){key=null;say(x.message||'Could not open the vault.')}
+$('go').disabled=false};
+async function change(fn){if(busy)return false;busy=true;say('Saving…');
+try{const d=await read();const list=fn(d?await decrypt(d):[]);await write(list);items=list;say();draw();return true}
+catch(e){say('Not saved. Check your connection, then try again.');return false}finally{busy=false}}
+function button(t,f){const b=document.createElement('button');b.type='button';b.className='q';b.textContent=t;b.onclick=()=>f(b);return b}
+function draw(){const q=$('find').value.toLowerCase();$('list').textContent='';
+const shown=items.filter(x=>(x.site+' '+x.user).toLowerCase().includes(q));
+if(!shown.length){$('list').textContent=items.length?'No matches.':'Nothing saved yet.';return}
+shown.forEach(x=>{const li=document.createElement('li'),h=document.createElement('strong'),u=document.createElement('div'),p=document.createElement('div'),r=document.createElement('div');
+h.textContent=x.site;u.textContent=x.user;p.textContent='••••••••';r.className='row';let armed=false;
+r.append(button('Show',b=>{const on=b.textContent==='Show';p.textContent=on?x.pass:'••••••••';b.textContent=on?'Hide':'Show'}),
+button('Copy',b=>navigator.clipboard.writeText(x.pass).then(()=>b.textContent='Copied',()=>say('Copy was blocked. Use Show instead.'))),
+button('Delete',b=>{if(!armed){armed=true;b.textContent='Confirm delete';return}change(l=>l.filter(y=>y.id!==x.id))}));
+li.append(h,u,p,r);$('list').append(li)})}
+$('add').onsubmit=async e=>{e.preventDefault();const item={id:crypto.randomUUID(),site:$('site').value,user:$('user').value,pass:$('pass').value};
+if(await change(l=>[item,...l]))$('add').reset()};
+$('find').oninput=draw;$('lock').onclick=lock;
+['click','keydown','input'].forEach(n=>addEventListener(n,touch));
+$('exp').onclick=async()=>{try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(await read())],{type:'application/json'}));
+a.download='vault-backup.json';a.click();URL.revokeObjectURL(a.href)}catch(e){say('Backup failed. Try again.')}};
+if(window.supabase)db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:false}});
+else say('Could not load Supabase. Check your connection and reload.');
+</script></body></html>
