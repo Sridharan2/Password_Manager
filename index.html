@@ -110,7 +110,7 @@ if(create&&p!==$('pw2').value)return say('The two passwords do not match.');
 $('go').disabled=$('new').disabled=true;say('Checking…');
 try{const cred={email:EMAIL,password:await authPass(p)};
 let r=create?await db.auth.signUp(cred):await db.auth.signInWithPassword(cred);
-if(create&&r.error)r=await db.auth.signInWithPassword(cred);
+if(create&&r.error){const s=await db.auth.signInWithPassword(cred);if(!s.error)r=s};
 if(r.error)throw r.error;
 if(!r.data.session)throw Error('Turn off "Confirm email" in Supabase, then delete the user and try again.');
 const row=await read();const old=JSON.parse(localStorage.getItem('credential-vault')||'null');
