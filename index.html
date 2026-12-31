@@ -67,7 +67,7 @@ main:has(#vault[hidden]) #bk{display:none}
 <script>
 // Fill in these three values
 const SUPABASE_URL='https://pvbvqsudsgderrzimoan.supabase.co/';
-const SUPABASE_KEY='sb_publishable_kymiBz25m6MqDBixocMrRg_SZkju-q4Y';
+const SUPABASE_KEY='sb_publishable_kymiBz25m6MqDBixocMrRg_SZkju-q4';
 const EMAIL='ssridharan23@gmail.com';
 const db=SUPABASE_URL.startsWith('https://')?supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:false}}):null;
 async function authPass(p){const m=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']);
